@@ -23,6 +23,7 @@ class RideSimulatorUnitTest {
 
     private final RecordingRideClient client = new RecordingRideClient();
     private final List<Duration> pauses = new ArrayList<>();
+    private final SimulatorStats stats = new SimulatorStats();
 
     @Test
     @DisplayName("UT bookOnce() when the first answer arrives should book once and not retry")
@@ -109,11 +110,11 @@ class RideSimulatorUnitTest {
         assertThat(pauses).hasSize(MAX_ATTEMPTS).last().isEqualTo(Duration.ofMillis(200L << (MAX_ATTEMPTS - 1)));
     }
 
-    @Test
+        @Test
     @DisplayName("UT constructor when client is null should throw NullPointerException")
     void constructor_whenClientIsNull_shouldThrowNullPointerException() {
         // when / then
-        assertThatThrownBy(() -> new RideSimulator(null, PROPERTIES))
+        assertThatThrownBy(() -> new RideSimulator(null, PROPERTIES, stats))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("client cannot be null");
     }
@@ -122,7 +123,7 @@ class RideSimulatorUnitTest {
     @DisplayName("UT constructor when properties is null should throw NullPointerException")
     void constructor_whenPropertiesIsNull_shouldThrowNullPointerException() {
         // when / then
-        assertThatThrownBy(() -> new RideSimulator(client, null))
+        assertThatThrownBy(() -> new RideSimulator(client, null, stats))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("properties cannot be null");
     }
@@ -131,7 +132,7 @@ class RideSimulatorUnitTest {
     @DisplayName("UT constructor when random is null should throw NullPointerException")
     void constructor_whenRandomIsNull_shouldThrowNullPointerException() {
         // when / then
-        assertThatThrownBy(() -> new RideSimulator(client, PROPERTIES, null, pauses::add))
+        assertThatThrownBy(() -> new RideSimulator(client, PROPERTIES, stats, null, pauses::add))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("random cannot be null");
     }
@@ -140,12 +141,57 @@ class RideSimulatorUnitTest {
     @DisplayName("UT constructor when sleeper is null should throw NullPointerException")
     void constructor_whenSleeperIsNull_shouldThrowNullPointerException() {
         // when / then
-        assertThatThrownBy(() -> new RideSimulator(client, PROPERTIES, new ScriptedRandom(0, 0.9), null))
+        assertThatThrownBy(() -> new RideSimulator(client, PROPERTIES, stats, new ScriptedRandom(0, 0.9), null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("sleeper cannot be null");
     }
 
+    @Test
+    @DisplayName("UT bookOnce() when first answer is lost and a retry succeeds should record loss, retry and outcome")
+    void bookOnce_whenFirstAnswerLostAndRetrySucceeds_shouldRecordLossRetryAndOutcome() {
+        // given
+        client.answering(IN_PROCESS).answering(BOOKED);
+        RideSimulator tested = simulator(0, 0.1);
+
+        // when
+        Optional<BookingAnswer> answer = tested.bookOnce();
+
+        // then
+        assertThat(answer).contains(BOOKED);
+        assertThat(stats.bookings()).isEqualTo(1);
+        assertThat(stats.firstAnswersLost()).isEqualTo(1);
+        assertThat(stats.attempts()).isEqualTo(3);
+        assertThat(stats.definitiveAnswers(201)).isEqualTo(1);
+        assertThat(stats.noDefinitiveAnswer()).isZero();
+    }
+
+    @Test
+    @DisplayName("UT bookOnce() when no definitive answer ever comes should record an unanswered booking")
+    void bookOnce_whenNoDefinitiveAnswerEverComes_shouldRecordUnansweredBooking() {
+        // given
+        RideSimulator tested = simulator(0, 0.9);
+
+        // when
+        Optional<BookingAnswer> answer = tested.bookOnce();
+
+        // then
+        assertThat(answer).isEmpty();
+        assertThat(stats.bookings()).isEqualTo(1);
+        assertThat(stats.firstAnswersLost()).isZero();
+        assertThat(stats.attempts()).isEqualTo(MAX_ATTEMPTS);
+        assertThat(stats.noDefinitiveAnswer()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("UT constructor when stats is null should throw NullPointerException")
+    void constructor_whenStatsIsNull_shouldThrowNullPointerException() {
+        // when / then
+        assertThatThrownBy(() -> new RideSimulator(client, PROPERTIES, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("stats cannot be null");
+    }
+
     private RideSimulator simulator(int riderIndex, double failureDraw) {
-        return new RideSimulator(client, PROPERTIES, new ScriptedRandom(riderIndex, failureDraw), pauses::add);
+        return new RideSimulator(client, PROPERTIES, stats, new ScriptedRandom(riderIndex, failureDraw), pauses::add);
     }
 }
